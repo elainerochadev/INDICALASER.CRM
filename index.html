@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IndicaLaser</title>
+<style>
+:root{color-scheme:light dark;--linha:#8885;--cor:#7b2cbf}
+body{font:16px system-ui,sans-serif;max-width:60rem;margin:auto;padding:1rem}
+button,input,select,textarea,.botao{font:inherit;padding:.55rem .7rem;border:1px solid var(--linha);border-radius:.5rem}
+button,.botao{cursor:pointer;text-decoration:none;color:inherit;background:#8881}
+.principal{background:var(--cor);color:#fff}
+.barra{display:flex;flex-wrap:wrap;gap:.5rem;margin:.75rem 0;align-items:center}
+#kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.5rem}
+.card{border:1px solid var(--linha);border-radius:.75rem;padding:.75rem;margin-bottom:.5rem}
+#kpis b{display:block;font-size:1.7rem}
+dialog{width:min(28rem,90vw);border-radius:.75rem}
+dialog label{display:block;margin:.5rem 0}
+dialog input:not([type=checkbox]),dialog select,dialog textarea{width:100%;box-sizing:border-box}
+#erro,#erroForm{color:#d00}
+</style>
+</head>
+<body>
+<h1>IndicaLaser</h1>
+<p id="erro" role="alert"></p>
+<div id="kpis"></div>
+<div class="barra">
+  <button id="nova" class="principal">+ Nova indicação</button>
+  <input id="busca" type="search" placeholder="Buscar nome ou telefone">
+  <select id="filtroStatus"><option value="">Todos os status</option></select>
+  <select id="filtroAplicadora"></select>
+</div>
+<div id="lista"></div>
+<h2>Ranking de aplicadoras</h2>
+<div id="ranking"></div>
+<button id="novaAplicadora">+ Aplicadora</button>
+<h2>Dados</h2>
+<div class="barra">
+  <button id="csv">Exportar CSV</button>
+  <button id="json">Exportar JSON</button>
+  <label>Restaurar backup <input id="restaurar" type="file" accept=".json"></label>
+</div>
+
+<dialog id="modal">
+<form id="form">
+  <h2 id="titulo"></h2>
+  <label>Indicadora<input name="indicadora"></label>
+  <label>WhatsApp da indicadora<input name="telefoneIndicadora" type="tel" data-fone></label>
+  <label>Indicada<input name="cliente" required></label>
+  <label>WhatsApp da indicada<input name="telefone" type="tel" data-fone required></label>
+  <label>Aplicadora<select name="aplicadoraId" required></select></label>
+  <label>Data<input name="data" type="date" required></label>
+  <label>Status<select name="status"></select></label>
+  <label>Observações<textarea name="observacoes"></textarea></label>
+  <label><input name="consentimento" type="checkbox"> Indicadora e indicada autorizaram o registro dos dados e o contato (LGPD)</label>
+  <p id="erroForm" role="alert"></p>
+  <div class="barra"><button class="principal">Salvar</button><button type="button" data-fechar>Cancelar</button></div>
+</form>
+</dialog>
+
+<dialog id="pergunta">
+<form method="dialog">
+  <p id="texto"></p>
+  <label id="campo">Nome<input id="resposta"></label>
+  <div class="barra"><button value="ok" class="principal">Confirmar</button><button value="">Cancelar</button></div>
+</form>
+</dialog>
+<script type="module" src="src/app.js"></script>
+</body>
+</html>
