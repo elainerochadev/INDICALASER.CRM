@@ -49,3 +49,20 @@ export function renderizar({ aplicadoras, indicacoes }, filtro) {
     el('span', {}, `${r.posicao}º ${r.nome}: ${r.convertidos}/${r.total} (${r.taxaConversao.toLocaleString('pt-BR')}%)`),
     botao('Renomear', 'renomear', r.id), botao('Excluir', 'excluirAplicadora', r.id))));
 }
+
+export function renderizarRetornos(retornos, hoje) {
+  const lista = document.getElementById('retornos');
+  const abertos = retornos.filter((r) => !r.feito)
+    .sort((a, b) => (a.dataRetorno || '9999').localeCompare(b.dataRetorno || '9999'));
+  lista.replaceChildren(...abertos.map((r) => {
+    const quando = !r.dataRetorno ? 'Sem data' : r.dataRetorno < hoje ? 'ATRASADO' : r.dataRetorno === hoje ? 'HOJE' : 'Agendado';
+    const whats = celularValido(r.telefone)
+      ? el('a', { className: 'botao', target: '_blank', rel: 'noopener', href: urlWhatsApp(r.telefone, r, 'Olá, {nome}! Combinamos de conversar, posso te ajudar?') }, 'WhatsApp') : '';
+    return el('div', { className: 'card' },
+      el('strong', {}, `${quando} ${r.dataRetorno.split('-').reverse().join('/')} · ${r.nome}`),
+      el('div', {}, [r.telefone || 'sem telefone', r.areas, r.situacao].filter(Boolean).join(' · ')),
+      el('div', {}, r.trecho),
+      el('div', { className: 'barra' }, whats, botao('Editar', 'editarRetorno', r.id), botao('Concluir', 'concluirRetorno', r.id), botao('Excluir', 'excluirRetorno', r.id)));
+  }));
+  if (!abertos.length) lista.textContent = 'Nenhum retorno pendente.';
+}

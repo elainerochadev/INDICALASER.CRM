@@ -15,6 +15,7 @@ index.html                     página de entrada
 src/app.js                     orquestração de eventos
 src/ui/render.js               KPIs, ranking, tabela e opções
 src/domain/referralRules.js    regras de negócio puras (sem DOM nem storage)
+src/domain/whatsappImport.js   leitura de conversa exportada
 src/state/store.js             persistência, CRUD, CSV e backup
 tests/                         um arquivo de teste por área
 build.py                       gera a versão em arquivo único
@@ -40,6 +41,10 @@ build.py                       gera a versão em arquivo único
 - Não excluir aplicadora que tenha indicações.
 - Taxa de conversão = convertidos / total × 100, com uma casa decimal.
 - Ranking: convertidos, taxa, total e nome.
+
+## Retornos
+- Coleção separada das indicações (não entra nos KPIs).
+- A conversa é lida no navegador; só são guardados nome, telefone, data sugerida, áreas e uma frase curta.
 
 ## Convenções
 - Código, mensagens e interface em português do Brasil.

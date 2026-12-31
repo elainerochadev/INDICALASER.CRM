@@ -6,6 +6,7 @@ const STATUS_ANTIGOS = { pendente: STATUS.NOVO, agendada: STATUS.AGENDADO, conve
 
 const DEMO = {
   versao: 1,
+  retornos: [],
   aplicadoras: [
     { id: 'apl-1', nome: 'Aplicadora Demo A' },
     { id: 'apl-2', nome: 'Aplicadora Demo B' },
@@ -27,6 +28,14 @@ function dataValida(v) {
 
 // Cada validador devolve só os campos conhecidos, já limpos.
 const VALIDADORES = {
+  retornos(item) {
+    const nome = texto(item.nome);
+    if (!nome) throw new Error('Informe o nome da cliente.');
+    const dataRetorno = item.dataRetorno || '';
+    if (dataRetorno && !dataValida(dataRetorno)) throw new Error('Data inválida.');
+    const telefone = texto(item.telefone);
+    return { id: item.id, nome, telefone, dataRetorno, areas: texto(item.areas), trecho: texto(item.trecho), situacao: texto(item.situacao), feito: item.feito === true };
+  },
   aplicadoras(item) {
     const nome = texto(item.nome);
     if (!nome) throw new Error('Informe o nome da aplicadora.');
@@ -57,8 +66,9 @@ function validarEstado(bruto) {
   if (bruto?.versao !== 1 || !Array.isArray(bruto.aplicadoras) || !Array.isArray(bruto.indicacoes)) {
     throw new Error('Formato de dados não reconhecido.');
   }
-  const estado = { versao: 1, aplicadoras: [], indicacoes: [] };
-  for (const colecao of ['aplicadoras', 'indicacoes']) {
+  const estado = { versao: 1, aplicadoras: [], indicacoes: [], retornos: [] };
+  bruto = { retornos: [], ...bruto }; // backups antigos não têm retornos
+  for (const colecao of ['aplicadoras', 'indicacoes', 'retornos']) {
     const ids = new Set();
     for (const item of bruto[colecao]) {
       if (typeof item?.id !== 'string' || !item.id || ids.has(item.id)) throw new Error('ID ausente ou repetido.');
@@ -156,6 +166,13 @@ export function criarStore(storage = globalThis.localStorage, gerarId = () => cr
     estado: ler,
     aplicadoras: crud('aplicadoras'),
     indicacoes: crud('indicacoes'),
+    retornos: crud('retornos'),
+
+    exportarRetornosCSV() {
+      const linhas = [['Retornar em', 'Cliente', 'Telefone', 'Áreas', 'Situação', 'Frase', 'Concluído'],
+        ...ler().retornos.map((x) => [x.dataRetorno.split('-').reverse().join('/'), x.nome, x.telefone, x.areas, x.situacao, x.trecho, x.feito ? 'Sim' : 'Não'])];
+      return '\uFEFF' + linhas.map((l) => l.map(celula).join(';')).join('\r\n') + '\r\n';
+    },
 
     // BOM + ponto e vírgula + CRLF: abre direto no Excel em português.
     exportarCSV() {

@@ -23,6 +23,16 @@ dialog input:not([type=checkbox]),dialog select,dialog textarea{width:100%;box-s
 <body>
 <h1>IndicaLaser</h1>
 <p id="erro" role="alert"></p>
+<h2>Retornos</h2>
+<div class="barra">
+  <button id="novoRetorno" class="principal">+ Retorno</button>
+  <input id="meuNome" placeholder="Seu nome no WhatsApp">
+  <label>Importar conversas (.txt) <input id="conversas" type="file" accept=".txt" multiple></label>
+  <button id="csvRetornos">Exportar retornos (CSV)</button>
+</div>
+<p id="aviso" role="status"></p>
+<div id="retornos"></div>
+<h2>Indicações</h2>
 <div id="kpis"></div>
 <div class="barra">
   <button id="nova" class="principal">+ Nova indicação</button>
@@ -55,6 +65,18 @@ dialog input:not([type=checkbox]),dialog select,dialog textarea{width:100%;box-s
   <label><input name="consentimento" type="checkbox"> Indicadora e indicada autorizaram o registro dos dados e o contato (LGPD)</label>
   <p id="erroForm" role="alert"></p>
   <div class="barra"><button class="principal">Salvar</button><button type="button" data-fechar>Cancelar</button></div>
+</form>
+</dialog>
+
+<dialog id="modalRetorno">
+<form id="formRetorno">
+  <label>Cliente<input name="nome" required></label>
+  <label>WhatsApp<input name="telefone" type="tel" data-fone></label>
+  <label>Retornar em<input name="dataRetorno" type="date"></label>
+  <label>Áreas<input name="areas"></label>
+  <label>Anotação<textarea name="trecho"></textarea></label>
+  <p id="erroRetorno" role="alert"></p>
+  <div class="barra"><button class="principal">Salvar</button><button type="button" id="fecharRetorno">Cancelar</button></div>
 </form>
 </dialog>
 

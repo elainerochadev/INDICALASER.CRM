@@ -1,6 +1,7 @@
 import { criarStore, baixarArquivo } from './state/store.js';
 import { STATUS, LISTA_STATUS, TRANSICOES } from './domain/referralRules.js';
-import { renderizar, opcoes } from './ui/render.js';
+import { lerConversa } from './domain/whatsappImport.js';
+import { renderizar, renderizarRetornos, opcoes } from './ui/render.js';
 
 const store = criarStore();
 const $ = (id) => document.getElementById(id);
@@ -15,6 +16,7 @@ function atualizar() {
   const pares = estado.aplicadoras.map((a) => [a.id, a.nome]);
   const atual = pares.some(([id]) => id === $('filtroAplicadora').value) ? $('filtroAplicadora').value : '';
   opcoes($('filtroAplicadora'), [['', 'Todas as aplicadoras'], ...pares], atual);
+  renderizarRetornos(estado.retornos, hoje());
   renderizar(estado, { busca: $('busca').value, status: $('filtroStatus').value, aplicadora: atual });
 }
 
@@ -76,6 +78,9 @@ document.addEventListener('click', ({ target }) => {
   const { acao, id } = target.dataset;
   if (!acao) return;
   tentar(() => {
+    if (acao === 'editarRetorno') abrirRetorno(store.retornos.listar().find((r) => r.id === id));
+    if (acao === 'concluirRetorno') store.retornos.editar(id, { feito: true });
+    if (acao === 'excluirRetorno') perguntar('Excluir este retorno?', null, () => store.retornos.excluir(id));
     if (acao === 'editar') abrir(store.indicacoes.listar().find((i) => i.id === id));
     if (acao === 'excluir') perguntar('Excluir esta indicação? Não dá para desfazer.', null, () => store.indicacoes.excluir(id));
     if (acao === 'excluirAplicadora') perguntar('Excluir esta aplicadora?', null, () => store.aplicadoras.excluir(id));
@@ -99,3 +104,49 @@ $('restaurar').onchange = async ({ target }) => {
 
 $('filtroStatus').append(...LISTA_STATUS.map((s) => new Option(s, s)));
 tentar(() => {});
+
+const formRetorno = $('formRetorno');
+let retornoAtual = null;
+
+function abrirRetorno(item) {
+  retornoAtual = item?.id ?? null;
+  formRetorno.reset();
+  $('erroRetorno').textContent = '';
+  for (const nome of ['nome', 'telefone', 'dataRetorno', 'areas', 'trecho']) formRetorno.elements[nome].value = item?.[nome] ?? '';
+  $('modalRetorno').showModal();
+}
+
+formRetorno.addEventListener('submit', (evento) => {
+  evento.preventDefault();
+  const dados = Object.fromEntries(new FormData(formRetorno));
+  try {
+    if (retornoAtual) store.retornos.editar(retornoAtual, dados);
+    else store.retornos.criar(dados);
+    $('modalRetorno').close();
+    tentar(() => {});
+  } catch (e) { $('erroRetorno').textContent = e.message; }
+});
+
+$('novoRetorno').onclick = () => abrirRetorno();
+$('fecharRetorno').onclick = () => $('modalRetorno').close();
+$('csvRetornos').onclick = () => tentar(() => baixarArquivo(`retornos-${hoje()}.csv`, store.exportarRetornosCSV(), 'text/csv;charset=utf-8'));
+$('conversas').onchange = async ({ target }) => {
+  const arquivos = [...target.files];
+  const falhas = [];
+  let total = 0;
+  for (const arquivo of arquivos) {
+    try {
+      const lido = lerConversa(await arquivo.text(), arquivo.name, $('meuNome').value);
+      // Reimportar a mesma cliente atualiza o retorno em aberto, sem duplicar.
+      const igual = store.retornos.listar().find((r) => !r.feito && r.nome === lido.nome && (!lido.telefone || r.telefone === lido.telefone));
+      if (igual) {
+        const novos = Object.fromEntries(Object.entries(lido).filter(([, v]) => v));
+        store.retornos.editar(igual.id, novos);
+      } else store.retornos.criar(lido);
+      total++;
+    } catch (e) { falhas.push(e.message); }
+  }
+  target.value = '';
+  tentar(() => {});
+  $('aviso').textContent = `${total} conversa(s) importada(s). Confira datas e telefones. ${falhas.join(' ')}`;
+};
