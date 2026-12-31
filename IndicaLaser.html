@@ -1,0 +1,669 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>IndicaLaser</title>
+<style>
+:root{color-scheme:light dark;--linha:#8885;--cor:#7b2cbf}
+body{font:16px system-ui,sans-serif;max-width:60rem;margin:auto;padding:1rem}
+button,input,select,textarea,.botao{font:inherit;padding:.55rem .7rem;border:1px solid var(--linha);border-radius:.5rem}
+button,.botao{cursor:pointer;text-decoration:none;color:inherit;background:#8881}
+.principal{background:var(--cor);color:#fff}
+.barra{display:flex;flex-wrap:wrap;gap:.5rem;margin:.75rem 0;align-items:center}
+#kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(9rem,1fr));gap:.5rem}
+.card{border:1px solid var(--linha);border-radius:.75rem;padding:.75rem;margin-bottom:.5rem}
+#kpis b{display:block;font-size:1.7rem}
+dialog{width:min(28rem,90vw);border-radius:.75rem}
+dialog label{display:block;margin:.5rem 0}
+dialog input:not([type=checkbox]),dialog select,dialog textarea{width:100%;box-sizing:border-box}
+#erro,#erroForm{color:#d00}
+.historico{white-space:pre-wrap;overflow-wrap:anywhere;max-height:20rem;overflow:auto}
+</style>
+</head>
+<body>
+<h1>IndicaLaser</h1>
+<p id="erro" role="alert"></p>
+<h2>Retornos</h2>
+<div class="barra">
+  <button id="novoRetorno" class="principal">+ Retorno</button>
+  <input id="meuNome" placeholder="Seu nome no WhatsApp">
+  <label>Importar conversas (.txt) <input id="conversas" type="file" accept=".txt" multiple></label>
+  <button id="csvRetornos">Exportar retornos (CSV)</button>
+</div>
+<p id="aviso" role="status"></p>
+<div id="retornos"></div>
+<h2>Indicações</h2>
+<div id="kpis"></div>
+<div class="barra">
+  <button id="nova" class="principal">+ Nova indicação</button>
+  <input id="busca" type="search" placeholder="Buscar nome ou telefone">
+  <select id="filtroStatus"><option value="">Todos os status</option></select>
+  <select id="filtroAplicadora"></select>
+</div>
+<div id="lista"></div>
+<h2>Ranking de aplicadoras</h2>
+<div id="ranking"></div>
+<button id="novaAplicadora">+ Aplicadora</button>
+<h2>Dados</h2>
+<div class="barra">
+  <button id="csv">Exportar CSV</button>
+  <button id="json">Exportar JSON</button>
+  <label>Restaurar backup <input id="restaurar" type="file" accept=".json"></label>
+</div>
+
+<dialog id="modal">
+<form id="form">
+  <h2 id="titulo"></h2>
+  <label>Indicadora<input name="indicadora"></label>
+  <label>WhatsApp da indicadora<input name="telefoneIndicadora" type="tel" data-fone></label>
+  <label>Indicada<input name="cliente" required></label>
+  <label>WhatsApp da indicada<input name="telefone" type="tel" data-fone required></label>
+  <label>Aplicadora<select name="aplicadoraId" required></select></label>
+  <label>Data<input name="data" type="date" required></label>
+  <label>Status<select name="status"></select></label>
+  <label>Observações<textarea name="observacoes"></textarea></label>
+  <label><input name="consentimento" type="checkbox"> Indicadora e indicada autorizaram o registro dos dados e o contato (LGPD)</label>
+  <p id="erroForm" role="alert"></p>
+  <div class="barra"><button class="principal">Salvar</button><button type="button" data-fechar>Cancelar</button></div>
+</form>
+</dialog>
+
+<dialog id="modalRetorno">
+<form id="formRetorno">
+  <label>Cliente<input name="nome" required></label>
+  <label>WhatsApp<input name="telefone" type="tel" data-fone></label>
+  <label>Retornar em<input name="dataRetorno" type="date"></label>
+  <label>Áreas<input name="areas"></label>
+  <label>Anotações e histórico<textarea name="trecho" rows="14"></textarea></label>
+  <p id="erroRetorno" role="alert"></p>
+  <div class="barra"><button class="principal">Salvar</button><button type="button" id="fecharRetorno">Cancelar</button></div>
+</form>
+</dialog>
+
+<dialog id="pergunta">
+<form method="dialog">
+  <p id="texto"></p>
+  <label id="campo">Nome<input id="resposta"></label>
+  <div class="barra"><button value="ok" class="principal">Confirmar</button><button value="">Cancelar</button></div>
+</form>
+</dialog>
+<script type="module">
+const STATUS = Object.freeze({
+  NOVO: 'Novo',
+  EM_CONTATO: 'Em Contato',
+  AGENDADO: 'Agendado',
+  FECHOU: 'Fechou Pacote',
+  PERDIDO: 'Perdido',
+});
+const LISTA_STATUS = Object.freeze(Object.values(STATUS));
+
+const TRANSICOES = Object.freeze({
+  [STATUS.NOVO]: [STATUS.EM_CONTATO, STATUS.PERDIDO],
+  [STATUS.EM_CONTATO]: [STATUS.AGENDADO, STATUS.PERDIDO],
+  [STATUS.AGENDADO]: [STATUS.FECHOU, STATUS.EM_CONTATO, STATUS.PERDIDO], // volta = remarcar
+  [STATUS.FECHOU]: [],
+  [STATUS.PERDIDO]: [STATUS.EM_CONTATO], // reabertura
+});
+
+const podeTransicionar = (de, para) => TRANSICOES[de]?.includes(para) ?? false;
+
+function validarTransicao(de, para) {
+  if (de !== para && !podeTransicionar(de, para)) {
+    throw new Error(`Não é possível mudar de "${de}" para "${para}".`);
+  }
+}
+
+const BENEFICIO = Object.freeze({
+  LIBERADO: 'Liberado',
+  PENDENTE: 'Pendente',
+  NAO_ELEGIVEL: 'Não elegível',
+});
+
+// Sempre calculado a partir do status, nunca gravado, para não ficar desatualizado.
+function statusBeneficio(status) {
+  if (!LISTA_STATUS.includes(status)) throw new Error('Status inválido.');
+  if (status === STATUS.FECHOU) return BENEFICIO.LIBERADO;
+  return status === STATUS.PERDIDO ? BENEFICIO.NAO_ELEGIVEL : BENEFICIO.PENDENTE;
+}
+
+const DDDS = new Set(('11 12 13 14 15 16 17 18 19 21 22 24 27 28 31 32 33 34 35 37 38 41 42 43 44 45 46 47 48 49 ' +
+  '51 53 54 55 61 62 63 64 65 66 67 68 69 71 73 74 75 77 79 81 82 83 84 85 86 87 88 89 91 92 93 94 95 96 97 98 99').split(' '));
+
+// Devolve DDD + 9 dígitos, ou null se não for um celular brasileiro.
+function normalizarCelular(valor) {
+  const entrada = String(valor ?? '').trim();
+  if (!/^\+?[\d\s().-]+$/.test(entrada)) return null;
+  let d = entrada.replace(/\D/g, '');
+  if (d.length === 13 && d.startsWith('55')) d = d.slice(2);
+  else if (entrada.startsWith('+')) return null;
+  return d.length === 11 && DDDS.has(d.slice(0, 2)) && d[2] === '9' ? d : null;
+}
+
+const celularValido = (valor) => normalizarCelular(valor) !== null;
+
+function formatarCelular(valor) {
+  const d = normalizarCelular(valor);
+  if (!d) throw new Error('Informe um celular válido com DDD, ex.: (21) 99999-9999.');
+  return `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}`;
+}
+
+const MENSAGEM_PADRAO = 'Olá, {cliente}! Recebemos sua indicação e gostaríamos de agendar sua avaliação.';
+
+// {cliente}, {aplicadora} etc. são trocados pelos valores de `dados`.
+function urlWhatsApp(telefone, dados = {}, modelo = MENSAGEM_PADRAO) {
+  const numero = normalizarCelular(telefone);
+  if (!numero) throw new Error('Celular inválido.');
+  const mensagem = modelo.replace(/\{(\w+)\}/g, (_, chave) => {
+    const valor = String(dados[chave] ?? '').trim();
+    if (!valor) throw new Error(`Falta preencher {${chave}} na mensagem.`);
+    return valor;
+  });
+  return `https://wa.me/55${numero}?text=${encodeURIComponent(mensagem)}`;
+}
+
+function calcularKPIs(indicacoes) {
+  const total = indicacoes.length;
+  const convertidos = indicacoes.filter((i) => i.status === STATUS.FECHOU).length;
+  const taxaConversao = total ? Math.round((convertidos / total) * 1000) / 10 : 0;
+  return { total, convertidos, taxaConversao };
+}
+
+// Empates: maior taxa, depois maior total, depois nome. Posições são sequenciais.
+function rankingAplicadoras(aplicadoras, indicacoes) {
+  return aplicadoras
+    .map(({ id, nome }) => ({ id, nome, ...calcularKPIs(indicacoes.filter((i) => i.aplicadoraId === id)) }))
+    .sort((a, b) => b.convertidos - a.convertidos || b.taxaConversao - a.taxaConversao ||
+      b.total - a.total || a.nome.localeCompare(b.nome, 'pt-BR'))
+    .map((linha, i) => ({ posicao: i + 1, ...linha }));
+}
+// Lê uma conversa exportada (.txt) no próprio navegador e guarda o texto completo nas anotações.
+const MARCA = '--- Conversa importada ---';
+
+// Mantém o que foi escrito à mão acima da marca e troca só a conversa.
+function juntarAnotacoes(antigas, conversa) {
+  return [antigas.split(MARCA)[0].trim(), conversa].filter(Boolean).join('\n\n');
+}
+
+const LINHA = /^\[?(\d{1,2})\/(\d{1,2})\/(\d{2,4}),? (\d{1,2}:\d{2})(?::\d{2})?(?:\s?[AP]\.?M\.?)?(?:\]| -) ([^:]+): (.*)$/i;
+const MESES = ['janeiro', 'fevereiro', 'marco', 'abril', 'maio', 'junho', 'julho', 'agosto', 'setembro', 'outubro', 'novembro', 'dezembro'];
+const AREAS = ['axila', 'virilha', 'perna', 'buco', 'rosto', 'barba', 'braco', 'costas', 'barriga', 'gluteo', 'peito'];
+
+const simples = (s) => s.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+const iso = (ano, mes, dia) => new Date(Date.UTC(ano, mes, dia)).toISOString().slice(0, 10);
+
+// Sugere a data de retorno a partir da frase e do dia em que foi escrita.
+function sugerirData(frase, a, m, d) {
+  const t = simples(frase);
+  let r;
+  if ((r = t.match(/\b(\d{1,2})\/(\d{1,2})\b/)) && r[2] >= 1 && r[2] <= 12 && r[1] >= 1 && r[1] <= 31) {
+    const data = iso(a, r[2] - 1, +r[1]);
+    return data < iso(a, m, d) ? iso(a + 1, r[2] - 1, +r[1]) : data;
+  }
+  if ((r = t.match(/\bdia (\d{1,2})\b/)) && r[1] >= 1 && r[1] <= 31) {
+    return iso(a, /mes que vem|proximo mes/.test(t) || +r[1] <= d ? m + 1 : m, +r[1]);
+  }
+  if (/mes que vem|proximo mes/.test(t)) return iso(a, m + 1, 1);
+  if (/semana que vem|proxima semana/.test(t)) return iso(a, m, d + 7);
+  if (/\bamanha\b/.test(t) && !/de manha/.test(t)) return iso(a, m, d + 1);
+  const mes = MESES.findIndex((nome) => new RegExp(`\\b(em|so em|la para) ${nome}\\b`).test(t));
+  return mes < 0 ? '' : iso(mes <= m ? a + 1 : a, mes, 1);
+}
+
+function lerConversa(texto, arquivo = '', meuNome = '') {
+  const mensagens = [];
+  for (const linha of texto.replace(/[\u200e\u200f\u202f]/g, ' ').split(/\r?\n/)) {
+    const r = linha.trim().match(LINHA);
+    if (r) mensagens.push({ d: +r[1], m: r[2] - 1, a: r[3].length === 2 ? 2000 + +r[3] : +r[3], autor: r[5].trim(), texto: r[6] });
+    else if (mensagens.length) mensagens.at(-1).texto += ` ${linha.trim()}`;
+  }
+  const autores = [...new Set(mensagens.map((x) => x.autor))];
+  const outros = meuNome.trim() ? autores.filter((n) => simples(n) !== simples(meuNome.trim())) : [];
+  const nome = autores.find((n) => simples(arquivo).includes(simples(n))) ?? (outros.length === 1 && autores.length === 2 ? outros[0] : null);
+  if (!nome) throw new Error(`${arquivo}: não identifiquei a cliente. Preencha "Seu nome no WhatsApp" exatamente como aparece na conversa.`);
+
+  // Só as mensagens da cliente contam, para não confundir com textos de campanha.
+  const dela = mensagens.filter((x) => x.autor === nome);
+  const tudo = simples(dela.map((x) => x.texto).join(' '));
+  let dataRetorno = '';
+  for (const x of [...dela].reverse()) {
+    dataRetorno = sugerirData(x.texto, x.a, x.m, x.d);
+    if (dataRetorno) break;
+  }
+  const ultima = simples(dela.at(-1)?.texto ?? '');
+  const situacao = /sem interesse|nao tenho interesse|nao quero|desisti/.test(ultima) ? 'Sem interesse'
+    : dataRetorno ? 'Pediu retorno' : 'Revisar';
+  return {
+    nome: nome.startsWith('+') ? 'Contato sem nome' : nome,
+    telefone: nome.startsWith('+') ? nome : '',
+    dataRetorno, situacao,
+    trecho: `${MARCA}\n${texto.trim()}`,
+    areas: AREAS.filter((x) => tudo.includes(x)).join(', '),
+  };
+}
+
+const CHAVE = 'indicacoes:v1';
+// Converte os status da primeira versão (dados e backups antigos).
+const STATUS_ANTIGOS = { pendente: STATUS.NOVO, agendada: STATUS.AGENDADO, convertida: STATUS.FECHOU, perdida: STATUS.PERDIDO };
+
+const DEMO = {
+  versao: 1,
+  retornos: [],
+  aplicadoras: [
+    { id: 'apl-1', nome: 'Aplicadora Demo A' },
+    { id: 'apl-2', nome: 'Aplicadora Demo B' },
+  ],
+  indicacoes: [
+    { id: 'ind-1', aplicadoraId: 'apl-1', indicadora: 'Indicadora Exemplo 1', telefoneIndicadora: '(21) 90000-0011', consentimento: true, cliente: 'Cliente Exemplo 1', telefone: '(21) 90000-0001', data: '2026-12-01', status: 'Novo', observacoes: '' },
+    { id: 'ind-2', aplicadoraId: 'apl-1', indicadora: 'Indicadora Exemplo 2', telefoneIndicadora: '(21) 90000-0012', consentimento: true, cliente: 'Cliente Exemplo 2', telefone: '(21) 90000-0002', data: '2026-12-10', status: 'Agendado', observacoes: 'Prefere sábado' },
+    { id: 'ind-3', aplicadoraId: 'apl-2', indicadora: 'Indicadora Exemplo 3', telefoneIndicadora: '(21) 90000-0013', consentimento: true, cliente: 'Cliente Exemplo 3', telefone: '(21) 90000-0003', data: '2026-12-18', status: 'Fechou Pacote', observacoes: '' },
+  ],
+};
+
+const texto = (v) => (typeof v === 'string' ? v.trim() : '');
+
+function dataValida(v) {
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(v)) return false;
+  const d = new Date(`${v}T00:00:00Z`);
+  return !Number.isNaN(d.getTime()) && d.toISOString().startsWith(v);
+}
+
+// Cada validador devolve só os campos conhecidos, já limpos.
+const VALIDADORES = {
+  retornos(item) {
+    const nome = texto(item.nome);
+    if (!nome) throw new Error('Informe o nome da cliente.');
+    const dataRetorno = item.dataRetorno || '';
+    if (dataRetorno && !dataValida(dataRetorno)) throw new Error('Data inválida.');
+    const telefone = texto(item.telefone);
+    return { id: item.id, nome, telefone, dataRetorno, areas: texto(item.areas), trecho: texto(item.trecho), situacao: texto(item.situacao), feito: item.feito === true };
+  },
+  aplicadoras(item) {
+    const nome = texto(item.nome);
+    if (!nome) throw new Error('Informe o nome da aplicadora.');
+    return { id: item.id, nome };
+  },
+  indicacoes(item, estado) {
+    const limpo = {
+      id: item.id,
+      aplicadoraId: item.aplicadoraId,
+      indicadora: texto(item.indicadora),
+      telefoneIndicadora: texto(item.telefoneIndicadora),
+      consentimento: item.consentimento === true,
+      cliente: texto(item.cliente),
+      telefone: texto(item.telefone),
+      data: item.data,
+      status: STATUS_ANTIGOS[item.status] ?? item.status ?? STATUS.NOVO,
+      observacoes: texto(item.observacoes),
+    };
+    if (!limpo.cliente) throw new Error('Informe o nome da cliente.');
+    if (!estado.aplicadoras.some((a) => a.id === limpo.aplicadoraId)) throw new Error('Aplicadora não encontrada.');
+    if (!dataValida(limpo.data)) throw new Error('Data inválida (use AAAA-MM-DD).');
+    if (!LISTA_STATUS.includes(limpo.status)) throw new Error('Status inválido.');
+    return limpo;
+  },
+};
+
+function validarEstado(bruto) {
+  if (bruto?.versao !== 1 || !Array.isArray(bruto.aplicadoras) || !Array.isArray(bruto.indicacoes)) {
+    throw new Error('Formato de dados não reconhecido.');
+  }
+  const estado = { versao: 1, aplicadoras: [], indicacoes: [], retornos: [] };
+  bruto = { retornos: [], ...bruto }; // backups antigos não têm retornos
+  for (const colecao of ['aplicadoras', 'indicacoes', 'retornos']) {
+    const ids = new Set();
+    for (const item of bruto[colecao]) {
+      if (typeof item?.id !== 'string' || !item.id || ids.has(item.id)) throw new Error('ID ausente ou repetido.');
+      ids.add(item.id);
+      estado[colecao].push(VALIDADORES[colecao](item, estado));
+    }
+  }
+  return estado;
+}
+
+function celula(valor) {
+  let s = String(valor ?? '');
+  if (/^[=+\-@\t\r]/.test(s)) s = `'${s}`; // impede que o Excel execute como fórmula
+  return `"${s.replaceAll('"', '""')}"`;
+}
+
+function criarStore(storage = globalThis.localStorage, gerarId = () => crypto.randomUUID()) {
+  const gravar = (estado) => {
+    try {
+      storage.setItem(CHAVE, JSON.stringify(estado));
+    } catch (causa) {
+      throw new Error('Não foi possível salvar: o armazenamento do navegador pode estar cheio. Exporte um backup e exclua retornos antigos.', { cause: causa });
+    }
+  };
+
+  // Sempre lê do storage, para não sobrescrever o que outra aba salvou.
+  function ler() {
+    const salvo = storage.getItem(CHAVE);
+    if (salvo === null) {
+      gravar(DEMO);
+      return structuredClone(DEMO);
+    }
+    try {
+      return validarEstado(JSON.parse(salvo));
+    } catch (causa) {
+      // Não apaga nada: os dados continuam no storage para recuperação.
+      throw new Error('Os dados salvos estão corrompidos. Restaure um backup.', { cause: causa });
+    }
+  }
+
+  function crud(colecao) {
+    const achar = (estado, id) => {
+      const i = estado[colecao].findIndex((x) => x.id === id);
+      if (i < 0) throw new Error('Registro não encontrado.');
+      return i;
+    };
+    return {
+      listar: () => ler()[colecao],
+      criar(dados) {
+        const estado = ler();
+        const item = VALIDADORES[colecao]({ ...dados, id: gerarId() }, estado);
+        if (colecao === 'indicacoes') {
+          if (item.status !== STATUS.NOVO) throw new Error('Toda indicação começa como "Novo".');
+          item.telefone = formatarCelular(item.telefone);
+          if (!item.indicadora) throw new Error('Informe o nome da indicadora.');
+          item.telefoneIndicadora = formatarCelular(item.telefoneIndicadora);
+          if (item.telefone === item.telefoneIndicadora) throw new Error('Indicadora e indicada têm o mesmo telefone.');
+          if (!item.consentimento) throw new Error('Marque o consentimento (LGPD).');
+        }
+        estado[colecao].push(item);
+        gravar(estado);
+        return item;
+      },
+      editar(id, mudancas) {
+        const estado = ler();
+        const i = achar(estado, id);
+        const anterior = estado[colecao][i];
+        const item = VALIDADORES[colecao]({ ...anterior, ...mudancas, id }, estado);
+        if (colecao === 'indicacoes') {
+          validarTransicao(anterior.status, item.status);
+          for (const campo of ['telefone', 'telefoneIndicadora']) {
+            if (item[campo] !== anterior[campo]) item[campo] = formatarCelular(item[campo]);
+          }
+          for (const campo of ['indicadora', 'telefoneIndicadora']) {
+            if (!anterior[campo]) continue;
+            if (!item[campo]) throw new Error('A indicadora não pode ficar em branco.');
+            if (anterior.status === STATUS.FECHOU && item[campo] !== anterior[campo]) {
+              throw new Error('Pacote fechado: a indicadora não pode mais ser alterada.');
+            }
+          }
+        }
+        estado[colecao][i] = item;
+        gravar(estado);
+        return item;
+      },
+      excluir(id) {
+        const estado = ler();
+        const i = achar(estado, id);
+        if (colecao === 'aplicadoras' && estado.indicacoes.some((x) => x.aplicadoraId === id)) {
+          throw new Error('Esta aplicadora tem indicações. Transfira ou exclua as indicações primeiro.');
+        }
+        estado[colecao].splice(i, 1);
+        gravar(estado);
+      },
+    };
+  }
+
+  return {
+    estado: ler,
+    aplicadoras: crud('aplicadoras'),
+    indicacoes: crud('indicacoes'),
+    retornos: crud('retornos'),
+
+    exportarRetornosCSV() {
+      const linhas = [['Retornar em', 'Cliente', 'Telefone', 'Áreas', 'Situação', 'Anotações', 'Concluído'],
+        ...ler().retornos.map((x) => [x.dataRetorno.split('-').reverse().join('/'), x.nome, x.telefone, x.areas, x.situacao, x.trecho.slice(0, 32000), x.feito ? 'Sim' : 'Não'])];
+      return '\uFEFF' + linhas.map((l) => l.map(celula).join(';')).join('\r\n') + '\r\n';
+    },
+
+    // BOM + ponto e vírgula + CRLF: abre direto no Excel em português.
+    exportarCSV() {
+      const { aplicadoras, indicacoes } = ler();
+      const nomes = new Map(aplicadoras.map((a) => [a.id, a.nome]));
+      const linhas = [
+        ['Data', 'Cliente', 'Telefone', 'Aplicadora', 'Status', 'Observações', 'Indicadora', 'Telefone da indicadora', 'Benefício', 'Consentimento'],
+        ...indicacoes.map((x) => [x.data.split('-').reverse().join('/'), x.cliente, x.telefone, nomes.get(x.aplicadoraId), x.status, x.observacoes, x.indicadora, x.telefoneIndicadora, statusBeneficio(x.status), x.consentimento ? 'Sim' : 'Não']),
+      ];
+      return '\uFEFF' + linhas.map((l) => l.map(celula).join(';')).join('\r\n') + '\r\n';
+    },
+
+    exportarBackup: () => JSON.stringify(ler(), null, 2),
+
+    // Valida tudo antes de gravar: arquivo ruim não altera os dados atuais.
+    restaurarBackup(json) {
+      const estado = validarEstado(JSON.parse(json.replace(/^\uFEFF/, '')));
+      gravar(estado);
+      return estado;
+    },
+  };
+}
+
+function baixarArquivo(nome, conteudo, tipo) {
+  const url = URL.createObjectURL(new Blob([conteudo], { type: tipo }));
+  const a = Object.assign(document.createElement('a'), { href: url, download: nome });
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function el(tag, props = {}, ...filhos) {
+  const no = Object.assign(document.createElement(tag), props);
+  no.append(...filhos);
+  return no;
+}
+
+const opcoes = (select, pares, atual = '') => {
+  select.replaceChildren(...pares.map(([valor, rotulo]) => new Option(rotulo, valor)));
+  select.value = atual;
+};
+
+const botao = (rotulo, acao, id) => {
+  const b = el('button', { type: 'button' }, rotulo);
+  Object.assign(b.dataset, { acao, id });
+  return b;
+};
+
+function linkWhats(i) {
+  if (!celularValido(i.telefone)) return '';
+  const modelo = i.indicadora ? 'Olá, {cliente}! {indicadora} indicou você para nós. Podemos agendar sua avaliação?' : undefined;
+  return el('a', { className: 'botao', target: '_blank', rel: 'noopener', href: urlWhatsApp(i.telefone, i, modelo) }, 'WhatsApp');
+}
+
+function renderizar({ aplicadoras, indicacoes }, filtro) {
+  const $ = (id) => document.getElementById(id);
+  const k = calcularKPIs(indicacoes);
+  $('kpis').replaceChildren(...[['Indicações', k.total], ['Pacotes fechados', k.convertidos], ['Conversão', `${k.taxaConversao.toLocaleString('pt-BR')}%`]]
+    .map(([rotulo, valor]) => el('div', { className: 'card' }, rotulo, el('b', {}, String(valor)))));
+
+  const nomes = new Map(aplicadoras.map((a) => [a.id, a.nome]));
+  const termo = filtro.busca.trim().toLocaleLowerCase('pt-BR');
+  const digitos = /^[\d\s()+-]+$/.test(termo) ? termo.replace(/\D/g, '') : '';
+  const visiveis = indicacoes.filter((i) =>
+    (!filtro.status || i.status === filtro.status) &&
+    (!filtro.aplicadora || i.aplicadoraId === filtro.aplicadora) &&
+    (!termo || `${i.cliente} ${i.indicadora}`.toLocaleLowerCase('pt-BR').includes(termo) ||
+      (digitos && `${i.telefone} ${i.telefoneIndicadora}`.replace(/\D/g, '').includes(digitos))));
+
+  $('lista').replaceChildren(...visiveis.map((i) => el('div', { className: 'card' },
+    el('strong', {}, `${i.cliente} · ${i.status}`),
+    el('div', {}, `${i.telefone} · ${nomes.get(i.aplicadoraId)} · ${i.data.split('-').reverse().join('/')}`),
+    el('div', {}, `Indicadora: ${i.indicadora || 'não informada'} ${i.telefoneIndicadora} · Benefício: ${statusBeneficio(i.status)}`),
+    el('div', { className: 'barra' }, linkWhats(i), botao('Editar', 'editar', i.id), botao('Excluir', 'excluir', i.id)))));
+  if (!visiveis.length) $('lista').textContent = 'Nenhuma indicação encontrada.';
+
+  $('ranking').replaceChildren(...rankingAplicadoras(aplicadoras, indicacoes).map((r) => el('div', { className: 'barra' },
+    el('span', {}, `${r.posicao}º ${r.nome}: ${r.convertidos}/${r.total} (${r.taxaConversao.toLocaleString('pt-BR')}%)`),
+    botao('Renomear', 'renomear', r.id), botao('Excluir', 'excluirAplicadora', r.id))));
+}
+
+function renderizarRetornos(retornos, hoje) {
+  const lista = document.getElementById('retornos');
+  const abertos = retornos.filter((r) => !r.feito)
+    .sort((a, b) => (a.dataRetorno || '9999').localeCompare(b.dataRetorno || '9999'));
+  lista.replaceChildren(...abertos.map((r) => {
+    const quando = !r.dataRetorno ? 'Sem data' : r.dataRetorno < hoje ? 'ATRASADO' : r.dataRetorno === hoje ? 'HOJE' : 'Agendado';
+    const whats = celularValido(r.telefone)
+      ? el('a', { className: 'botao', target: '_blank', rel: 'noopener', href: urlWhatsApp(r.telefone, r, 'Olá, {nome}! Combinamos de conversar, posso te ajudar?') }, 'WhatsApp') : '';
+    return el('div', { className: 'card' },
+      el('strong', {}, `${quando} ${r.dataRetorno.split('-').reverse().join('/')} · ${r.nome}`),
+      el('div', {}, [r.telefone || 'sem telefone', r.areas, r.situacao].filter(Boolean).join(' · ')),
+      r.trecho ? el('details', {}, el('summary', {}, 'Ver anotações e histórico'), el('div', { className: 'historico' }, r.trecho)) : '',
+      el('div', { className: 'barra' }, whats, botao('Editar', 'editarRetorno', r.id), botao('Concluir', 'concluirRetorno', r.id), botao('Excluir', 'excluirRetorno', r.id)));
+  }));
+  if (!abertos.length) lista.textContent = 'Nenhum retorno pendente.';
+}
+
+const store = criarStore();
+const $ = (id) => document.getElementById(id);
+const form = $('form');
+const campos = form.elements;
+let editando = null;
+
+const hoje = () => new Date().toLocaleDateString('sv-SE'); // AAAA-MM-DD no fuso local
+
+function atualizar() {
+  const estado = store.estado();
+  const pares = estado.aplicadoras.map((a) => [a.id, a.nome]);
+  const atual = pares.some(([id]) => id === $('filtroAplicadora').value) ? $('filtroAplicadora').value : '';
+  opcoes($('filtroAplicadora'), [['', 'Todas as aplicadoras'], ...pares], atual);
+  renderizarRetornos(estado.retornos, hoje());
+  renderizar(estado, { busca: $('busca').value, status: $('filtroStatus').value, aplicadora: atual });
+}
+
+function tentar(acao) {
+  $('erro').textContent = '';
+  try { acao(); atualizar(); } catch (e) { $('erro').textContent = e.message; }
+}
+
+function abrir(item) {
+  editando = item?.id ?? null;
+  form.reset();
+  $('erroForm').textContent = '';
+  $('titulo').textContent = item ? 'Editar indicação' : 'Nova indicação';
+  const status = item?.status ?? STATUS.NOVO;
+  opcoes(campos.aplicadoraId, store.aplicadoras.listar().map((a) => [a.id, a.nome]), item?.aplicadoraId ?? '');
+  opcoes(campos.status, (item ? [status, ...TRANSICOES[status]] : [status]).map((s) => [s, s]), status);
+  for (const nome of ['indicadora', 'telefoneIndicadora', 'cliente', 'telefone', 'data', 'observacoes']) {
+    campos[nome].value = item?.[nome] ?? (nome === 'data' ? hoje() : '');
+  }
+  campos.consentimento.checked = item?.consentimento ?? false;
+  // Registros antigos podem não ter indicadora nem consentimento.
+  for (const nome of ['indicadora', 'telefoneIndicadora', 'consentimento']) campos[nome].required = !item;
+  $('modal').showModal();
+}
+
+function perguntar(texto, nome, aoConfirmar) {
+  const dialogo = $('pergunta');
+  $('texto').textContent = texto;
+  $('campo').hidden = nome === null;
+  $('resposta').value = nome ?? '';
+  dialogo.returnValue = '';
+  dialogo.onclose = () => dialogo.returnValue === 'ok' && tentar(() => aoConfirmar($('resposta').value));
+  dialogo.showModal();
+}
+
+form.addEventListener('submit', (evento) => {
+  evento.preventDefault();
+  const dados = Object.fromEntries(new FormData(form));
+  dados.consentimento = campos.consentimento.checked;
+  try {
+    if (editando) store.indicacoes.editar(editando, dados);
+    else store.indicacoes.criar(dados);
+    $('modal').close();
+    tentar(() => {});
+  } catch (e) { $('erroForm').textContent = e.message; }
+});
+
+// Máscara (DD) 9XXXX-XXXX
+for (const campo of document.querySelectorAll('[data-fone]')) {
+  campo.addEventListener('input', () => {
+    let d = campo.value.replace(/\D/g, '');
+    if (d.length > 11 && d.startsWith('55')) d = d.slice(2);
+    d = d.slice(0, 11);
+    campo.value = d.length > 7 ? `(${d.slice(0, 2)}) ${d.slice(2, 7)}-${d.slice(7)}` : d.length > 2 ? `(${d.slice(0, 2)}) ${d.slice(2)}` : d;
+  });
+}
+
+document.addEventListener('click', ({ target }) => {
+  const { acao, id } = target.dataset;
+  if (!acao) return;
+  tentar(() => {
+    if (acao === 'editarRetorno') abrirRetorno(store.retornos.listar().find((r) => r.id === id));
+    if (acao === 'concluirRetorno') store.retornos.editar(id, { feito: true });
+    if (acao === 'excluirRetorno') perguntar('Excluir este retorno?', null, () => store.retornos.excluir(id));
+    if (acao === 'editar') abrir(store.indicacoes.listar().find((i) => i.id === id));
+    if (acao === 'excluir') perguntar('Excluir esta indicação? Não dá para desfazer.', null, () => store.indicacoes.excluir(id));
+    if (acao === 'excluirAplicadora') perguntar('Excluir esta aplicadora?', null, () => store.aplicadoras.excluir(id));
+    if (acao === 'renomear') perguntar('Renomear aplicadora', store.aplicadoras.listar().find((a) => a.id === id).nome, (nome) => store.aplicadoras.editar(id, { nome }));
+  });
+});
+
+$('nova').onclick = () => tentar(() => abrir());
+$('novaAplicadora').onclick = () => perguntar('Nova aplicadora', '', (nome) => store.aplicadoras.criar({ nome }));
+document.querySelector('[data-fechar]').onclick = () => $('modal').close();
+$('busca').oninput = $('filtroStatus').onchange = $('filtroAplicadora').onchange = () => tentar(() => {});
+$('csv').onclick = () => tentar(() => baixarArquivo(`indicacoes-${hoje()}.csv`, store.exportarCSV(), 'text/csv;charset=utf-8'));
+$('json').onclick = () => tentar(() => baixarArquivo(`backup-${hoje()}.json`, store.exportarBackup(), 'application/json'));
+$('restaurar').onchange = async ({ target }) => {
+  const arquivo = target.files[0];
+  if (!arquivo) return;
+  const conteudo = await arquivo.text();
+  target.value = '';
+  perguntar('Substituir todos os dados atuais pelo backup?', null, () => store.restaurarBackup(conteudo));
+};
+
+$('filtroStatus').append(...LISTA_STATUS.map((s) => new Option(s, s)));
+tentar(() => {});
+
+const formRetorno = $('formRetorno');
+let retornoAtual = null;
+
+function abrirRetorno(item) {
+  retornoAtual = item?.id ?? null;
+  formRetorno.reset();
+  $('erroRetorno').textContent = '';
+  for (const nome of ['nome', 'telefone', 'dataRetorno', 'areas', 'trecho']) formRetorno.elements[nome].value = item?.[nome] ?? '';
+  $('modalRetorno').showModal();
+}
+
+formRetorno.addEventListener('submit', (evento) => {
+  evento.preventDefault();
+  const dados = Object.fromEntries(new FormData(formRetorno));
+  try {
+    if (retornoAtual) store.retornos.editar(retornoAtual, dados);
+    else store.retornos.criar(dados);
+    $('modalRetorno').close();
+    tentar(() => {});
+  } catch (e) { $('erroRetorno').textContent = e.message; }
+});
+
+$('novoRetorno').onclick = () => abrirRetorno();
+$('fecharRetorno').onclick = () => $('modalRetorno').close();
+$('csvRetornos').onclick = () => tentar(() => baixarArquivo(`retornos-${hoje()}.csv`, store.exportarRetornosCSV(), 'text/csv;charset=utf-8'));
+$('conversas').onchange = async ({ target }) => {
+  const arquivos = [...target.files];
+  const falhas = [];
+  let total = 0;
+  for (const arquivo of arquivos) {
+    try {
+      const lido = lerConversa(await arquivo.text(), arquivo.name, $('meuNome').value);
+      // Reimportar a mesma cliente atualiza o retorno em aberto, sem duplicar.
+      const igual = store.retornos.listar().find((r) => !r.feito && r.nome === lido.nome && (!lido.telefone || r.telefone === lido.telefone));
+      if (igual) {
+        const novos = Object.fromEntries(Object.entries(lido).filter(([, v]) => v));
+        novos.trecho = juntarAnotacoes(igual.trecho, lido.trecho);
+        store.retornos.editar(igual.id, novos);
+      } else store.retornos.criar(lido);
+      total++;
+    } catch (e) { falhas.push(e.message); }
+  }
+  target.value = '';
+  tentar(() => {});
+  $('aviso').textContent = `${total} conversa(s) importada(s). Confira datas e telefones. ${falhas.join(' ')}`;
+};
+</script>
+</body>
+</html>

@@ -44,7 +44,7 @@ build.py                       gera a versão em arquivo único
 
 ## Retornos
 - Coleção separada das indicações (não entra nos KPIs).
-- A conversa é lida no navegador; só são guardados nome, telefone, data sugerida, áreas e uma frase curta.
+- A conversa é lida no navegador; só são guardados nome, telefone, data sugerida, áreas e o texto completo nas anotações (dado sensível).
 
 ## Convenções
 - Código, mensagens e interface em português do Brasil.

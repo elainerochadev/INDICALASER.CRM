@@ -18,6 +18,7 @@ dialog{width:min(28rem,90vw);border-radius:.75rem}
 dialog label{display:block;margin:.5rem 0}
 dialog input:not([type=checkbox]),dialog select,dialog textarea{width:100%;box-sizing:border-box}
 #erro,#erroForm{color:#d00}
+.historico{white-space:pre-wrap;overflow-wrap:anywhere;max-height:20rem;overflow:auto}
 </style>
 </head>
 <body>
@@ -74,7 +75,7 @@ dialog input:not([type=checkbox]),dialog select,dialog textarea{width:100%;box-s
   <label>WhatsApp<input name="telefone" type="tel" data-fone></label>
   <label>Retornar em<input name="dataRetorno" type="date"></label>
   <label>Áreas<input name="areas"></label>
-  <label>Anotação<textarea name="trecho"></textarea></label>
+  <label>Anotações e histórico<textarea name="trecho" rows="14"></textarea></label>
   <p id="erroRetorno" role="alert"></p>
   <div class="barra"><button class="principal">Salvar</button><button type="button" id="fecharRetorno">Cancelar</button></div>
 </form>

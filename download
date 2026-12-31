@@ -1,0 +1,9 @@
+node_modules/
+.DS_Store
+# gerado por build.py
+IndicaLaser.html
+# podem conter dados de clientes
+*.csv
+*.txt
+*.zip
+backup-*.json
